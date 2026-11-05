@@ -9,7 +9,7 @@
   <img src="https://img.shields.io/badge/Windows-10%20%2F%2011-0078D4?style=flat-square" alt="Windows 10 / 11">
   <img src="https://img.shields.io/badge/Arch-x86%20%7C%20x64%20%7C%20ARM64-64748B?style=flat-square" alt="Architectures: x86, x64, ARM64">
   <img src="https://img.shields.io/badge/Portable-Single%20EXE-16A34A?style=flat-square" alt="Portable: single EXE">
-  <a href="https://github.com/Hunlongyu/extract/releases/tag/v0.9.0"><img src="https://img.shields.io/badge/Version-v0.9.0-7C3AED?style=flat-square" alt="Version v0.9.0"></a>
+  <a href="https://github.com/Hunlongyu/extract/releases/tag/v0.9.1"><img src="https://img.shields.io/badge/Version-v0.9.1-7C3AED?style=flat-square" alt="Version v0.9.1"></a>
   <a href="https://github.com/Hunlongyu/extract/releases"><img src="https://img.shields.io/github/downloads/Hunlongyu/extract/total?style=flat-square&amp;color=16A34A" alt="Total downloads of all release assets"></a>
 </p>
 <p align="center"><strong>English</strong> | <a href="README.zh-CN.md">简体中文</a></p>
@@ -18,7 +18,7 @@
   <a href="#download">Download</a> ·
   <a href="#getting-started">Quick start</a> ·
   <a href="#supported-formats">Supported formats</a> ·
-  <a href="docs/releases/v0.9.0.md">What's new</a>
+  <a href="docs/releases/v0.9.1.md">What's new</a>
 </p>
 
 ---
@@ -29,13 +29,13 @@ Extract is a lightweight, zero-configuration Windows installer unpacker. Simply 
 
 Standalone portable executable. No external extraction tools or VC++ runtime installation required:
 
-| Architecture | Platform | Download v0.9.0 |
+| Architecture | Platform | Download v0.9.1 |
 | :--- | :--- | :--- |
-| **x64** | Most 64-bit PCs (Recommended) | [Download x64](https://github.com/Hunlongyu/extract/releases/download/v0.9.0/Extract-v0.9.0-windows-x64.exe) |
-| **ARM64** | Windows on ARM devices | [Download ARM64](https://github.com/Hunlongyu/extract/releases/download/v0.9.0/Extract-v0.9.0-windows-arm64.exe) |
-| **x86** | 32-bit Windows | [Download x86](https://github.com/Hunlongyu/extract/releases/download/v0.9.0/Extract-v0.9.0-windows-x86.exe) |
+| **x64** | Most 64-bit PCs (Recommended) | [Download x64](https://github.com/Hunlongyu/extract/releases/download/v0.9.1/Extract-v0.9.1-windows-x64.exe) |
+| **ARM64** | Windows on ARM devices | [Download ARM64](https://github.com/Hunlongyu/extract/releases/download/v0.9.1/Extract-v0.9.1-windows-arm64.exe) |
+| **x86** | 32-bit Windows | [Download x86](https://github.com/Hunlongyu/extract/releases/download/v0.9.1/Extract-v0.9.1-windows-x86.exe) |
 
-[Release notes](docs/releases/v0.9.0.md) · [SHA-256 checksums](https://github.com/Hunlongyu/extract/releases/download/v0.9.0/SHA256SUMS.txt) · [All releases](https://github.com/Hunlongyu/extract/releases)
+[Release notes](docs/releases/v0.9.1.md) · [SHA-256 checksums](https://github.com/Hunlongyu/extract/releases/download/v0.9.1/SHA256SUMS.txt) · [All releases](https://github.com/Hunlongyu/extract/releases)
 
 ## Features
 
@@ -66,7 +66,7 @@ Files are extracted next to the installer under `<package_name>_extracted`. Exis
 
 | Format | Extension | Support Details |
 | :--- | :--- | :--- |
-| **Inno Setup** | `.exe` with optional volumes | Source builds unpack the standard formats in the official archives from 1.2.16 through 7.1.1, including 16-bit, ANSI and Unicode installers. Mixed packages yield their embedded files and a report listing missing external files. See [verified versions](docs/inno-compatibility.md) and [split volumes](docs/split-volumes.md). |
+| **Inno Setup** | `.exe` with optional volumes | Unpacks the standard formats in the official archives from 1.2.16 through 7.1.1, including 16-bit, ANSI and Unicode installers. Mixed packages yield their embedded files and a report listing missing external files. See [verified versions](docs/inno-compatibility.md) and [split volumes](docs/split-volumes.md). |
 | **NSIS** | `.exe` | Unicode 3.x and selected [ANSI 2.x](docs/nsis-ansi-compatibility.md), solid compression, Electron / Tauri wrappers, multi-architecture splitting |
 | **Windows Installer** | `.msi` | Embedded, external, or mixed CAB sets, spanning files, loose files, and mixed source trees |
 | **WiX Burn** | `.exe` | Layout 2 CAB containers with v3 / v4 manifests, embedded or local external payloads |
@@ -109,7 +109,7 @@ Built with **C++20 / C17, CMake, and Win32 APIs**, featuring self-contained pars
 
 - [Documentation index](docs/README.md)
 - [Build and development](docs/build-and-development.md)
-- [Release notes](docs/releases/v0.9.0.md)
+- [Release notes](docs/releases/v0.9.1.md)
 - [Roadmap](docs/roadmap-and-acceptance.md)
 - [Worker isolation & cancellation](docs/worker-cancellation.md)
 - [Third-party libraries & licenses](third_party/README.md)

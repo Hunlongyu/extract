@@ -1,6 +1,6 @@
 # Inno compatibility / Inno 兼容性
 
-Source builds support the standard installer layouts in the official archives from 1.2.16 through 7.1.1. All 174 distribution EXEs were extracted and checked against their embedded file checksums. Of these, 165 were complete and nine contained additional external file references. The [per-installer results](data/validation-inno-history.json) record the input SHA-256 and the digest of each extracted file tree.
+Extract 0.9.1 supports the standard installer layouts in the official archives from 1.2.16 through 7.1.1. All 174 distribution EXEs were extracted and checked against their embedded file checksums. Of these, 165 were complete and nine contained additional external file references. The [per-installer results](data/validation-inno-history.json) record the input SHA-256 and the digest of each extracted file tree.
 
 ## 版本与实测结果
 

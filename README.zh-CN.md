@@ -9,7 +9,7 @@
   <img src="https://img.shields.io/badge/Windows-10%20%2F%2011-0078D4?style=flat-square" alt="Windows 10 / 11">
   <img src="https://img.shields.io/badge/Arch-x86%20%7C%20x64%20%7C%20ARM64-64748B?style=flat-square" alt="架构：x86、x64、ARM64">
   <img src="https://img.shields.io/badge/Portable-Single%20EXE-16A34A?style=flat-square" alt="便携运行：单个 EXE">
-  <a href="https://github.com/Hunlongyu/extract/releases/tag/v0.9.0"><img src="https://img.shields.io/badge/Version-v0.9.0-7C3AED?style=flat-square" alt="版本 v0.9.0"></a>
+  <a href="https://github.com/Hunlongyu/extract/releases/tag/v0.9.1"><img src="https://img.shields.io/badge/Version-v0.9.1-7C3AED?style=flat-square" alt="版本 v0.9.1"></a>
   <a href="https://github.com/Hunlongyu/extract/releases"><img src="https://img.shields.io/github/downloads/Hunlongyu/extract/total?style=flat-square&amp;color=16A34A" alt="累计下载次数（全部发布附件）"></a>
 </p>
 <p align="center"><a href="README.md">English</a> | <strong>简体中文</strong></p>
@@ -18,7 +18,7 @@
   <a href="#下载">下载程序</a> ·
   <a href="#如何使用">快速上手</a> ·
   <a href="#支持的格式">支持格式</a> ·
-  <a href="docs/releases/v0.9.0.md">版本更新</a>
+  <a href="docs/releases/v0.9.1.md">版本更新</a>
 </p>
 
 ---
@@ -29,13 +29,13 @@ Extract 是一款轻量、免安装的 Windows 安装包解包工具。只需将
 
 单文件绿色版，无需安装，无外部依赖或运行库要求：
 
-| 架构 | 适用平台 | 下载 v0.9.0 |
+| 架构 | 适用平台 | 下载 v0.9.1 |
 | :--- | :--- | :--- |
-| **x64** | 大多数 64 位 PC（推荐） | [下载 x64](https://github.com/Hunlongyu/extract/releases/download/v0.9.0/Extract-v0.9.0-windows-x64.exe) |
-| **ARM64** | Windows on ARM 设备 | [下载 ARM64](https://github.com/Hunlongyu/extract/releases/download/v0.9.0/Extract-v0.9.0-windows-arm64.exe) |
-| **x86** | 32 位 Windows | [下载 x86](https://github.com/Hunlongyu/extract/releases/download/v0.9.0/Extract-v0.9.0-windows-x86.exe) |
+| **x64** | 大多数 64 位 PC（推荐） | [下载 x64](https://github.com/Hunlongyu/extract/releases/download/v0.9.1/Extract-v0.9.1-windows-x64.exe) |
+| **ARM64** | Windows on ARM 设备 | [下载 ARM64](https://github.com/Hunlongyu/extract/releases/download/v0.9.1/Extract-v0.9.1-windows-arm64.exe) |
+| **x86** | 32 位 Windows | [下载 x86](https://github.com/Hunlongyu/extract/releases/download/v0.9.1/Extract-v0.9.1-windows-x86.exe) |
 
-[版本说明](docs/releases/v0.9.0.md) · [SHA-256 校验和](https://github.com/Hunlongyu/extract/releases/download/v0.9.0/SHA256SUMS.txt) · [全部版本](https://github.com/Hunlongyu/extract/releases)
+[版本说明](docs/releases/v0.9.1.md) · [SHA-256 校验和](https://github.com/Hunlongyu/extract/releases/download/v0.9.1/SHA256SUMS.txt) · [全部版本](https://github.com/Hunlongyu/extract/releases)
 
 ## 功能特点
 
@@ -66,7 +66,7 @@ Extract 是一款轻量、免安装的 Windows 安装包解包工具。只需将
 
 | 格式 | 扩展名 | 支持范围 |
 | :--- | :--- | :--- |
-| **Inno Setup** | `.exe` 及配套分卷 | 源码构建支持官方归档中 1.2.16 至 7.1.1 的标准格式，涵盖 16 位、ANSI 和 Unicode 安装包。混合包会提取内嵌文件，并在报告中列出缺少的包外文件。详见[版本验证记录](docs/inno-compatibility.md)和[外置分卷](docs/split-volumes.md)。 |
+| **Inno Setup** | `.exe` 及配套分卷 | 支持官方归档中 1.2.16 至 7.1.1 的标准格式，涵盖 16 位、ANSI 和 Unicode 安装包。混合包会提取内嵌文件，并在报告中列出缺少的包外文件。详见[版本验证记录](docs/inno-compatibility.md)和[外置分卷](docs/split-volumes.md)。 |
 | **NSIS** | `.exe` | Unicode 3.x 与部分 [ANSI 2.x](docs/nsis-ansi-compatibility.md)，普通/固实压缩，Electron/Tauri 封装与架构分支识别 |
 | **Windows Installer** | `.msi` | 内嵌/外置/混合 CAB 卷链、跨卷文件及松散文件源布局 |
 | **WiX Burn** | `.exe` | 布局 2 CAB 容器，支持 v3/v4 清单及内嵌/本地载荷 |
@@ -109,7 +109,7 @@ Start-Process .\Extract.exe -ArgumentList '--output "D:\Unpacked" "D:\Downloads\
 
 - [技术文档总览](docs/README.md)
 - [构建与开发指南](docs/build-and-development.md)
-- [版本发布说明](docs/releases/v0.9.0.md)
+- [版本发布说明](docs/releases/v0.9.1.md)
 - [项目路线图](docs/roadmap-and-acceptance.md)
 - [工作进程与异常隔离机制](docs/worker-cancellation.md)
 - [第三方库与开源许可](third_party/README.md)
