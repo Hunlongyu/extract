@@ -4,6 +4,7 @@
 
 namespace extract::formats {
 bool inno_probe(io::Bytes input);
+bool inno_dos_probe(io::Bytes input);
 class InnoPackage final : public Package {
 public:
     explicit InnoPackage(const fs::path& input);

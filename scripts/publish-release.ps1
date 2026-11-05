@@ -22,7 +22,8 @@ foreach ($arch in @('x86', 'x64', 'arm64')) {
 $noticePath = Join-Path $AssetDirectory 'THIRD-PARTY-NOTICES.txt'
 $notice = "Extract - Third-party notices`nKeep these notices when redistributing Extract.`n"
 foreach ($relative in @('third_party/lzma/LICENSE.txt', 'third_party/zlib/LICENSE', 'third_party/bzip2/LICENSE',
-    'third_party/notices/Inno-Setup-LICENSE.txt', 'third_party/notices/NSIS-LICENSE.txt')) {
+    'third_party/notices/Inno-Setup-LICENSE.txt', 'third_party/notices/innoextract-LICENSE.txt',
+    'third_party/notices/NSIS-LICENSE.txt')) {
     $notice += "`n===== $relative =====`n" + (Get-Content -LiteralPath (Join-Path $root $relative) -Raw) + "`n"
 }
 [IO.File]::WriteAllText($noticePath, $notice)

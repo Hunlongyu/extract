@@ -135,6 +135,7 @@ $process.ExitCode
 | `src/io/output.*` | 输出路径、独立临时目录、提交和清理 |
 | `src/platform/files.*` | Win32 句柄、路径规则、SHA-1/SHA-256/SHA-384/SHA-512、同目录句柄重命名 |
 | `src/platform/jobs.*` | 本地任务摘要与打开结果 |
+| `tests/jobs_integration.py` | 多进程并发解压，验证 `latest.txt` 的完整记录、旧读取句柄、短暂占用重试及逐文件摘要；可重复指定 `--package` 使用真实安装包 |
 | `src/platform/log.*` | 原生 UTF-8 日志、步骤上下文、大小轮转、保留策略及 AppData 回退 |
 | `src/platform/notifications.*` | AUMID、快捷方式、协议激活、原生 Toast |
 | `src/core/progress.*` | 按线程绑定的可选进度观察器、阶段隔离、实际字节计数 |
@@ -154,7 +155,8 @@ $process.ExitCode
 | `tests/log_probe.cpp`、`tests/log_integration.py` | 独立日志探针、轮转与清理、权限回退、并发隔离、真实提取失败诊断 |
 | `tests/notification_activation.cpp` | 手动协议冷启动探针 |
 | `tests/verify-putty.ps1` | 真实 PuTTY 样本和官方摘要对照 |
-| `tests/verify-inno.ps1` | 官方 Inno 安装包、已提取文件与生产方源码文件对照 |
+| `tests/verify-inno.ps1` | 官方 Inno 安装包、quiet-md 样本及已提取文件校验，可与生产方源码文件对照 |
+| `tests/inno_history.py` | 离线生成 16/32 位旧布局，检查内嵌、分卷、混合包与损坏输入。可指定历史官方编译器生成已知内容，或用 `--archive-dir` 复核归档安装包 |
 | `tests/verify-textify.ps1` | 用户 Textify 样本与独立读取的包内 SHA-1 基准 |
 
 `volume_integration` 使用官方 ISCC 与 MakeCab 生成跨卷载荷，覆盖缺卷、错卷、损坏、卷链及 MSI Media 反例；`tests/make_spanned_msi.ps1` 仅构建惰性 MSI 数据库。可用 `--compiler` 切换 Inno 编译器、`--only inno|cab` 运行专项，具体见 [分卷说明](split-volumes.md)。

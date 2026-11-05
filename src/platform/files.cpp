@@ -59,18 +59,29 @@ std::wstring extended_path(const fs::path& path) {
     return L"\\\\?\\" + native.wstring();
 }
 
-DWORD rename_in_place(HANDLE file, std::wstring_view name, bool replace) {
+DWORD rename_in_place(HANDLE file, std::wstring_view name, bool replace, bool allow_open_target) {
     validate_component(name);
     // Native API 的单个名称表示原父目录内重命名，不重新打开路径中的目录。
     // Win32 的完整目标路径重命名会额外打开父目录，与写入保护锁冲突。
-    struct RenameInfo { BOOLEAN replace; HANDLE root; ULONG bytes; WCHAR name[1]; };
+    struct RenameInfo { ULONG flags; HANDLE root; ULONG bytes; WCHAR name[1]; };
     const auto bytes = name.size() * sizeof(wchar_t);
     std::vector<std::byte> buffer(sizeof(RenameInfo) + bytes);
     auto* info = reinterpret_cast<RenameInfo*>(buffer.data());
-    info->replace = replace ? TRUE : FALSE;
+    info->flags = replace ? 1u : 0u;
     info->bytes = static_cast<ULONG>(bytes);
     std::memcpy(info->name, name.data(), bytes);
     IO_STATUS_BLOCK status{};
+    if (replace && allow_open_target) {
+        // FileRenameInformationEx preserves open readers' snapshots when replacing a record.
+        info->flags |= 2u; // FILE_RENAME_POSIX_SEMANTICS
+        const auto result = NtSetInformationFile(file, &status, info, static_cast<ULONG>(buffer.size()),
+                                               static_cast<FILE_INFORMATION_CLASS>(65));
+        const auto error = result < 0 ? RtlNtStatusToDosError(result) : ERROR_SUCCESS;
+        if (error != ERROR_INVALID_PARAMETER && error != ERROR_INVALID_FUNCTION && error != ERROR_NOT_SUPPORTED)
+            return error;
+        // Older Windows/filesystems use the original rename operation.
+        info->flags = 1u;
+    }
     const auto result = NtSetInformationFile(file, &status, info, static_cast<ULONG>(buffer.size()),
                                            static_cast<FILE_INFORMATION_CLASS>(10));
     return result < 0 ? RtlNtStatusToDosError(result) : ERROR_SUCCESS;
@@ -178,6 +189,7 @@ static std::wstring file_hash(const fs::path& path, LPCWSTR algorithm_name, ULON
 
 std::wstring sha256(const fs::path& path) { return file_hash(path, BCRYPT_SHA256_ALGORITHM, 32); }
 std::wstring sha1(const fs::path& path) { return file_hash(path, BCRYPT_SHA1_ALGORITHM, 20); }
+std::wstring md5(const fs::path& path) { return file_hash(path, BCRYPT_MD5_ALGORITHM, 16); }
 std::wstring sha512(const fs::path& path) { return file_hash(path, BCRYPT_SHA512_ALGORITHM, 64); }
 std::wstring hash_bytes(std::span<const std::byte> bytes, std::size_t size) {
     require(size == 20 || size == 32 || size == 48 || size == 64, Status::unsupported, L"不支持此哈希算法。");

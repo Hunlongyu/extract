@@ -15,6 +15,16 @@ std::wstring json_string(std::wstring_view text) {
     }
     return result + L'"';
 }
+
+std::wstring_view source_hash_algorithm(const Entry& file) {
+    if (!file.expected_sha512.empty()) return L"SHA-512";
+    if (!file.expected_sha1.empty()) return L"SHA-1";
+    if (!file.expected_sha256.empty()) return L"SHA-256";
+    if (!file.expected_md5.empty()) return L"MD5";
+    if (file.expected_crc32) return L"CRC-32";
+    if (file.expected_adler32) return L"Adler-32";
+    return {};
+}
 }
 
 bool Catalog::has_multiple_destinations() const {
@@ -64,7 +74,19 @@ std::wstring catalog_json(const Catalog& catalog, bool extracted) {
         if (i) text += L", ";
         text += json_string(catalog.notes[i]);
     }
-    text += L"],\n  \"runtimeNotice\": " + json_string(catalog.runtime_notice)
+    text += L"]";
+    if (!catalog.missing_external_files.empty()) {
+        text += L",\n  \"missingExternalFiles\": [";
+        for (std::size_t i = 0; i < catalog.missing_external_files.size(); ++i) {
+            const auto& file = catalog.missing_external_files[i];
+            if (i) text += L", ";
+            text += L"{\"sourceExpression\": " + json_string(file.source_expression)
+                + L", \"destinationExpression\": " + json_string(file.destination_expression)
+                + L", \"package\": " + json_string(file.package_id) + L"}";
+        }
+        text += L"]";
+    }
+    text += L",\n  \"runtimeNotice\": " + json_string(catalog.runtime_notice)
         + L",\n  \"runtimeActions\": [";
     for (std::size_t i = 0; i < catalog.runtime_actions.size(); ++i) {
         const auto& action = catalog.runtime_actions[i];
@@ -114,7 +136,7 @@ std::wstring catalog_json(const Catalog& catalog, bool extracted) {
             + L", \"sha256\": " + json_string(file.sha256)
             + L", \"sourceExpression\": " + json_string(file.source_expression)
             + L", \"conditions\": " + json_string(file.conditions)
-            + L", \"sourceHashAlgorithm\": " + json_string(!file.expected_sha512.empty() ? L"SHA-512" : (!file.expected_sha1.empty() ? L"SHA-1" : (!file.expected_sha256.empty() ? L"SHA-256" : (file.expected_crc32 ? L"CRC-32" : L""))))
+            + L", \"sourceHashAlgorithm\": " + json_string(source_hash_algorithm(file))
             + L", \"sourceHashVerified\": " + (extracted && file.source_hash_verified ? L"true" : L"false")
             + L", \"blockHashAlgorithm\": " + json_string(file.block_hash_algorithm)
             + L", \"blockHashVerified\": " + (extracted && file.block_hash_verified ? L"true" : L"false")

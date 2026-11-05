@@ -14,15 +14,22 @@ fs::path local_data() {
 }
 void replace_text(const fs::path& directory, const wchar_t* name, const std::wstring& text) {
     const auto temporary = directory / (L"." + unique_id() + L".tmp");
-    Handle file(CreateFileW(extended_path(temporary).c_str(), GENERIC_WRITE | DELETE, FILE_SHARE_READ, nullptr, CREATE_NEW,
+    Handle file(CreateFileW(extended_path(temporary).c_str(), GENERIC_WRITE | DELETE, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, CREATE_NEW,
                             FILE_ATTRIBUTE_NORMAL, nullptr));
     if (!file) io_failure(L"无法创建任务记录");
     try {
         const auto bytes = utf8(text);
         write_all(file.get(), std::as_bytes(std::span(bytes)));
         if (!FlushFileBuffers(file.get())) io_failure(L"无法保存任务记录");
-        const DWORD renamed = rename_in_place(file.get(), name, true);
-        if (renamed != ERROR_SUCCESS) io_failure(L"无法提交任务记录：" + std::wstring(name), renamed);
+        const auto deadline = GetTickCount64() + 2000;
+        for (;;) {
+            const DWORD renamed = rename_in_place(file.get(), name, true, true);
+            if (renamed == ERROR_SUCCESS) break;
+            // A reader from an older Extract or another application may deny delete sharing.
+            if ((renamed != ERROR_SHARING_VIOLATION && renamed != ERROR_ACCESS_DENIED) || GetTickCount64() >= deadline)
+                io_failure(L"无法提交任务记录：" + std::wstring(name), renamed);
+            Sleep(10);
+        }
     } catch (...) {
         file.reset();
         DeleteFileW(extended_path(temporary).c_str());
@@ -30,7 +37,8 @@ void replace_text(const fs::path& directory, const wchar_t* name, const std::wst
     }
 }
 std::wstring read_text(const fs::path& path) {
-    Handle file(CreateFileW(extended_path(path).c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+    // A committed record is immutable. The writer may still hold its write/delete handle.
+    Handle file(CreateFileW(extended_path(path).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
                             OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
     if (!file) io_failure(L"无法打开任务记录");
     FILE_ATTRIBUTE_TAG_INFO attributes{};

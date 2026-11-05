@@ -104,6 +104,7 @@ add_library(extract_core STATIC
     src/formats/burn.cpp
     src/formats/pe.cpp
     src/formats/inno.cpp
+    src/formats/inno_legacy.cpp
     src/formats/nsis.cpp
     src/formats/archive.cpp
     src/formats/update_package.cpp
@@ -169,6 +170,11 @@ if(BUILD_TESTING)
             --executable "$<TARGET_FILE:Extract>"
             --work-root "${CMAKE_CURRENT_BINARY_DIR}/worker-fixtures")
         set_tests_properties(worker_integration PROPERTIES TIMEOUT 240)
+        add_test(NAME jobs_integration COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/jobs_integration.py"
+            --executable "$<TARGET_FILE:Extract>"
+            --work-root "${CMAKE_CURRENT_BINARY_DIR}/jobs-fixtures")
+        set_tests_properties(jobs_integration PROPERTIES TIMEOUT 600 RUN_SERIAL TRUE)
         add_test(NAME progress_integration COMMAND "${Python3_EXECUTABLE}"
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/progress_integration.py"
             --probe "$<TARGET_FILE:extract_progress_probe>"
@@ -204,6 +210,9 @@ if(BUILD_TESTING)
             --executable "$<TARGET_FILE:Extract>"
             --work-root "${CMAKE_CURRENT_BINARY_DIR}/inno-fixtures" ${inno_compiler_args})
         set_tests_properties(inno_integration PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
+        add_test(NAME inno_history COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/inno_history.py" --executable "$<TARGET_FILE:Extract>"
+            --work-root "${CMAKE_CURRENT_BINARY_DIR}/inno-history-fixtures")
         set(nsis_compiler_args)
         if(EXTRACT_NSIS_COMPILER)
             list(APPEND nsis_compiler_args --compiler "${EXTRACT_NSIS_COMPILER}")

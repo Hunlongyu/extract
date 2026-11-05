@@ -34,6 +34,7 @@ Kind probe(io::Bytes bytes, bool archives) {
         starts(bytes, std::array<unsigned char, 4>{'P','K',5,6}))) return Kind::zip;
     if (!starts(bytes, std::array<unsigned char, 2>{'M','Z'})) return Kind::none;
     try {
+        if (formats::inno_dos_probe(bytes)) return Kind::inno;
         if (formats::update_package_probe({}, bytes)) return Kind::update;
         if (formats::burn_probe(bytes)) return Kind::burn;
         if (formats::nsis_probe(bytes)) return formats::nsis_uninstaller(bytes) ? Kind::uninstaller : Kind::nsis;

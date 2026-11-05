@@ -66,7 +66,7 @@ Extract 是一款轻量、免安装的 Windows 安装包解包工具。只需将
 
 | 格式 | 扩展名 | 支持范围 |
 | :--- | :--- | :--- |
-| **Inno Setup** | `.exe`, `.bin` | 支持 6.0–6.7、7.1 标准布局与[外置分卷](docs/split-volumes.md)（[详情](docs/inno-compatibility.md)） |
+| **Inno Setup** | `.exe` 及配套分卷 | 源码构建支持官方归档中 1.2.16 至 7.1.1 的标准格式，涵盖 16 位、ANSI 和 Unicode 安装包。混合包会提取内嵌文件，并在报告中列出缺少的包外文件。详见[版本验证记录](docs/inno-compatibility.md)和[外置分卷](docs/split-volumes.md)。 |
 | **NSIS** | `.exe` | Unicode 3.x 与部分 [ANSI 2.x](docs/nsis-ansi-compatibility.md)，普通/固实压缩，Electron/Tauri 封装与架构分支识别 |
 | **Windows Installer** | `.msi` | 内嵌/外置/混合 CAB 卷链、跨卷文件及松散文件源布局 |
 | **WiX Burn** | `.exe` | 布局 2 CAB 容器，支持 v3/v4 清单及内嵌/本地载荷 |

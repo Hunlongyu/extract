@@ -39,7 +39,7 @@ MSI 数据库读取与 CAB 解压使用 Windows 系统 `msi.dll` / `cabinet.dll`
 
 结构事实依据生产方 [is-6_5_4](https://github.com/jrsoftware/issrc/tree/is-6_5_4)、[is-6_6_1](https://github.com/jrsoftware/issrc/tree/is-6_6_1)、[is-6_7_3](https://github.com/jrsoftware/issrc/tree/is-6_7_3)、[is-7_1_0](https://github.com/jrsoftware/issrc/tree/is-7_1_0) 中的结构定义、序列化和压缩流代码。7.1.0 固定提交为 `7d634620f1d1caca6c76e8398da7133153db9e7b`。
 
-`src/formats/inno.cpp` 的 CALL/JMP v3 逆变换按 `Compression.Base.pas` 规则以 C++ 重写；这是为兼容格式的实现，非上游原文件。原算法作者 Jordan Russell / Martijn Laan 的版权和许可见 `notices/Inno-Setup-LICENSE.txt`。所有元数据读取、PE 定位、路径规划与版本分支均由本项目实现，未引入上游安装器解析模块。
+`src/formats/inno.cpp` 的三代 CALL/JMP 逆变换依据官方 `CallOptimizer.pas` 和 `Compression.Base.pas` 实现。原算法作者 Jordan Russell / Martijn Laan 的版权和许可见 `notices/Inno-Setup-LICENSE.txt`。旧版本记录的字段顺序与变更边界也参考了 Daniel Scharrer 的 [innoextract 布局资料](https://github.com/dscharrer/innoextract/tree/6e9e34ed0876014fdb46e684103ef8c3605e382e/src/setup)，许可见 `notices/innoextract-LICENSE.txt`。Extract 自行实现元数据读取、载荷定位、路径规划和解压。
 
 官方 ISCC 编译器仅用于生成开发测试包，不编入程序，也不随便携目录分发。真实第三方安装包和研究源码放在已忽略的 `out/` 中。
 

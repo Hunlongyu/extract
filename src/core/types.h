@@ -42,13 +42,21 @@ struct Entry {
     std::wstring conditions;
     std::wstring expected_sha256;
     std::wstring expected_sha1;
+    std::wstring expected_md5;
     std::wstring expected_sha512;
     std::optional<std::uint32_t> expected_crc32;
+    std::optional<std::uint32_t> expected_adler32;
     bool source_hash_verified = false;
     std::wstring block_hash_algorithm;
     bool block_hash_verified = false;
     bool path_resolved = true;
     bool is_uninstaller = false;
+    std::wstring package_id;
+};
+
+struct MissingExternalFile {
+    std::wstring source_expression;
+    std::wstring destination_expression;
     std::wstring package_id;
 };
 
@@ -61,6 +69,7 @@ struct Catalog {
     std::wstring path_base = L"report-directory";
     std::wstring cabinet;
     std::vector<Entry> files;
+    std::vector<MissingExternalFile> missing_external_files;
     std::uint64_t total_size = 0;
     bool paths_resolved = true;
     bool content_complete = true;

@@ -26,7 +26,7 @@ private:
 [[noreturn]] void io_failure(const std::wstring& operation, DWORD code = GetLastError());
 fs::path absolute_path(const fs::path& path);
 std::wstring extended_path(const fs::path& path);
-DWORD rename_in_place(HANDLE file, std::wstring_view name, bool replace);
+DWORD rename_in_place(HANDLE file, std::wstring_view name, bool replace, bool allow_open_target = false);
 void validate_component(std::wstring_view name);
 void validate_relative(const fs::path& path);
 bool equal_name(std::wstring_view left, std::wstring_view right);
@@ -37,6 +37,7 @@ void write_payload(HANDLE file, std::span<const std::byte> bytes);
 void ensure_disk_space(const fs::path& directory, std::uint64_t bytes);
 std::wstring sha256(const fs::path& path);
 std::wstring sha1(const fs::path& path);
+std::wstring md5(const fs::path& path);
 std::wstring sha512(const fs::path& path);
 std::wstring hash_bytes(std::span<const std::byte> bytes, std::size_t digest_size);
 Handle lock_directory(const fs::path& path, bool rename = false);

@@ -180,7 +180,8 @@ ExtractionResult compact_output(std::vector<LayoutLayer>& layers, const fs::path
     Catalog merged = layers.front().catalog;
     merged.layout = L"compact"; merged.requested_layout = L"compact"; merged.path_base = L"extraction-root";
     merged.files.clear(); merged.nested_packages.clear(); merged.total_size = 0;
-    merged.paths_resolved = true; merged.content_complete = true; merged.nested_complete = complete;
+    merged.missing_external_files.clear();
+    merged.paths_resolved = true; merged.content_complete = true;
     struct Source { fs::path path; std::wstring hash; std::uint64_t size; };
     std::vector<Source> sources;
     std::vector<std::vector<std::size_t>> entries(count);
@@ -189,6 +190,10 @@ ExtractionResult compact_output(std::vector<LayoutLayer>& layers, const fs::path
         if (layers[i].directory.empty()) continue;
         merged.paths_resolved = merged.paths_resolved && catalog.paths_resolved;
         merged.content_complete = merged.content_complete && catalog.content_complete;
+        for (auto& file : catalog.missing_external_files) {
+            file.package_id = L"p" + std::to_wstring(i);
+            merged.missing_external_files.push_back(file);
+        }
         for (std::size_t n = 0; n < catalog.files.size(); ++n) {
             auto file = catalog.files[n];
             sources.push_back({layers[i].directory / file.path, file.sha256, file.size});
@@ -273,6 +278,8 @@ ExtractionResult compact_output(std::vector<LayoutLayer>& layers, const fs::path
     result.complete = complete && merged.required_paths_resolved() && merged.content_complete;
     result.total_bytes = merged.total_size; result.file_count = merged.files.size();
     result.details = L"已按精简布局保存，原始路径与各层来源见 _extract-report.json。\r\n";
+    if (!merged.missing_external_files.empty())
+        result.details += L"包外文件未提取，清单见报告中的 missingExternalFiles。\r\n";
     for (const auto& layer : layers) {
         if (!layer.catalog.runtime_notice.empty()) result.details += layer.catalog.runtime_notice + L"\r\n";
         if (!complete) for (const auto& item : layer.catalog.nested_packages) if (item.status != L"complete" && item.status != L"preserved")

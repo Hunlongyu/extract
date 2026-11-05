@@ -66,7 +66,7 @@ Files are extracted next to the installer under `<package_name>_extracted`. Exis
 
 | Format | Extension | Support Details |
 | :--- | :--- | :--- |
-| **Inno Setup** | `.exe`, `.bin` | Inno Setup 6.0–6.7 & 7.1 standard layouts and [external volumes](docs/split-volumes.md) ([details](docs/inno-compatibility.md)) |
+| **Inno Setup** | `.exe` with optional volumes | Source builds unpack the standard formats in the official archives from 1.2.16 through 7.1.1, including 16-bit, ANSI and Unicode installers. Mixed packages yield their embedded files and a report listing missing external files. See [verified versions](docs/inno-compatibility.md) and [split volumes](docs/split-volumes.md). |
 | **NSIS** | `.exe` | Unicode 3.x and selected [ANSI 2.x](docs/nsis-ansi-compatibility.md), solid compression, Electron / Tauri wrappers, multi-architecture splitting |
 | **Windows Installer** | `.msi` | Embedded, external, or mixed CAB sets, spanning files, loose files, and mixed source trees |
 | **WiX Burn** | `.exe` | Layout 2 CAB containers with v3 / v4 manifests, embedded or local external payloads |

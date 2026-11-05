@@ -26,7 +26,7 @@ Extract 采用纯自研解析引擎，直接静态读取二进制安装包结构
 
 | 格式分类 | 专题文档 | 支持要点与覆盖范围 |
 | :--- | :--- | :--- |
-| **Inno Setup** | [inno-compatibility.md](inno-compatibility.md)<br>[split-volumes.md](split-volumes.md) | 适配 6.0–6.7、7.1 标准结构族，外置分卷（`.bin` 卷链），跳过安装代码，提取编译脚本记录与原始哈希 |
+| **Inno Setup** | [inno-compatibility.md](inno-compatibility.md)<br>[split-volumes.md](split-volumes.md) | 覆盖官方归档 1.2.16–7.1.1 的标准安装包，静态提取内嵌或分卷载荷，核对文件摘要并报告包外文件 |
 | **NSIS** | [nsis-shell-directories.md](nsis-shell-directories.md)<br>[nsis-ansi-compatibility.md](nsis-ansi-compatibility.md) | Unicode 3.x 与 ANSI 2.x 布局，解析虚拟外壳目录，导出反编译指令 `nsis-script.txt`，多架构分支识别 |
 | **Windows Installer & Burn** | [split-volumes.md](split-volumes.md) | MSI 内嵌/外置/混合 CAB 卷链与跨卷文件，WiX Burn 布局 2 容器，松散源文件与长短文件名关联 |
 | **现代应用包** | [msix-appx.md](msix-appx.md) | MSIX / APPX / Bundle 离线解包，块哈希校验，分架构与多资源包展开 |

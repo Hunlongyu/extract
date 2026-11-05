@@ -184,7 +184,7 @@ Test=Known custom message
         check(result.returncode == 0, f'ISCC {name}: {result.stdout!r}\n{result.stderr!r}')
         return root / f'{name}.exe'
 
-    def verify(package, expected=None, partial=False):
+    def verify(package, expected=None, partial=False, missing=()):
         before = sha(package.read_bytes())
         before_dirs = set(root.glob('*_extracted*'))
         listed = json.loads(run(['--list', package]))
@@ -197,6 +197,10 @@ Test=Known custom message
         report = json.loads((output / '_extract-report.json').read_text(encoding='utf-8'))
         check(report['status'] == ('partial' if partial else 'complete'), 'report status')
         check(report['format'] == 'Inno Setup', 'format')
+        for catalog in (listed, report):
+            check(catalog['contentComplete'] == (not missing), 'content completeness')
+            external = [(f['sourceExpression'], f['destinationExpression']) for f in catalog.get('missingExternalFiles', [])]
+            check(external == list(missing), f'missing external files: {external}')
         check(sha(package.read_bytes()) == before, 'input changed')
         check(len(report['files']) == len(listed['files']), 'list/extract disagreement')
         expected = expected or {
@@ -223,7 +227,7 @@ Test=Known custom message
                 check(entry['path'] == 'app/bin/payload.dat', 'logical app path')
             if 'choice.txt' in key or key in ('{app}\\prefix', '{app}\\prefix\\child.txt'):
                 check(entry['path'].startswith('_variants/'), f'collision was not preserved {entry}')
-            if partial:
+            if key.startswith('{code:'):
                 check(entry['path'].startswith('_unresolved/'), 'dynamic path output')
         check(len(list(output.rglob('*'))) >= len(expected) + 1, 'missing output')
         return report
@@ -246,7 +250,11 @@ Test=Known custom message
     verify(dynamic, {'{code:GetDir}\\payload.dat': original['payload.dat']}, partial=True)
     embedded_only = build('dontcopy', files='Source: "payload.dat"; Flags: dontcopy')
     verify(embedded_only, {'{tmp}\\payload.dat': original['payload.dat']})
-    external = build('external', files='Source: "C:\\missing\\external.dat"; DestDir: "{app}"; ExternalSize: 1; Flags: external skipifsourcedoesntexist')
+    external_line = 'Source: "C:\\missing\\external.dat"; DestDir: "{app}"; ExternalSize: 1; Flags: external skipifsourcedoesntexist'
+    external = build('external', files=external_line)
+    mixed = build('mixed-external', files='Source: "payload.dat"; DestDir: "{app}"\n' + external_line)
+    verify(mixed, {'{app}\\payload.dat': original['payload.dat']}, partial=True,
+           missing=[('C:\\missing\\external.dat', '{app}\\')])
     if version < (6, 4, 0):
         # 旧官方编译器的可选 ISCrypt.dll 不随测试工具分发。直接验证密码 UI 与加密标志的区别。
         password_only = build('password-only', setup='Password=fixture-secret\nEncryption=no')

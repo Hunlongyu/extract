@@ -55,6 +55,7 @@ std::unique_ptr<Package> open_package(const fs::path& path) {
     for (std::size_t i = 0; msi && i < compound.size(); ++i) msi = std::to_integer<unsigned char>(header[i]) == compound[i];
     if (msi) return parse<formats::MsiPackage>(input, L"MSI");
     const auto bytes = input.bytes();
+    if (formats::inno_dos_probe(bytes)) return parse<formats::InnoPackage>(input, L"Inno Setup");
     if (formats::update_package_probe(path, bytes)) return parse<formats::UpdatePackage>(input, L"Velopack/Squirrel");
     if (bytes.size() >= 2 && bytes[0] == std::byte{'M'} && bytes[1] == std::byte{'Z'}) {
         if (formats::burn_probe(bytes)) return parse<formats::BurnPackage>(input, L"WiX Burn");
