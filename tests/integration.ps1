@@ -50,6 +50,19 @@ function Embed-Cab($Database, [string]$Cabinet, [switch]$Update, [string]$Name =
         [Runtime.InteropServices.Marshal]::FinalReleaseComObject($view) | Out-Null
     }
 }
+function Set-WordCount($Database, $Value) {
+    $summary = Com-Get $Database 'SummaryInformation' @(1)
+    try { Com-Set $summary 'Property' @(15,$Value); Com-Call $summary 'Persist' }
+    finally { [Runtime.InteropServices.Marshal]::FinalReleaseComObject($summary) | Out-Null }
+}
+function Add-FileHash($Database, [string]$Key, [string]$Path) {
+    $hash = Com-Call $installer 'FileHash' @($Path,0)
+    try {
+        $values = @($Key,0)
+        for ($i = 1; $i -le 4; $i++) { $values += [int](Com-Get $hash 'IntegerData' @($i)) }
+        Sql $Database 'INSERT INTO `MsiFileHash` (`File_`, `Options`, `HashPart1`, `HashPart2`, `HashPart3`, `HashPart4`) VALUES (?, ?, ?, ?, ?, ?)' $values
+    } finally { [Runtime.InteropServices.Marshal]::FinalReleaseComObject($hash) | Out-Null }
+}
 function Variant([string]$Name, [scriptblock]$Change) {
     $path = Join-Path $root ($Name + '.msi')
     [IO.File]::Copy($package, $path)
@@ -74,12 +87,13 @@ function Make-Cab([string]$Name, [string[]]$Keys, [string]$Compression = 'MSZIP'
     Assert ($LASTEXITCODE -eq 0) 'makecab failed.'
     return (Join-Path $root $Name)
 }
-function Check-Content([string]$Name) {
+function Check-Content([string]$Name, [string]$Alias, [string]$AliasSource) {
     $directory = Join-Path $root ($Name + '_extracted')
     $report = Get-Content -LiteralPath (Join-Path $directory '_extract-report.json') -Raw -Encoding UTF8 | ConvertFrom-Json
     Assert ($report.files.Count -eq 4 -and $report.status -eq 'complete') "$Name catalog or completion"
     foreach ($file in $report.files) {
-        Assert ((Get-FileHash -LiteralPath (Join-Path $source $file.id)).Hash -eq (Get-FileHash -LiteralPath (Join-Path $directory $file.path)).Hash) "$Name content mismatch"
+        $sourceKey = if ($file.id -ceq $Alias) { $AliasSource } else { $file.id }
+        Assert ((Get-FileHash -LiteralPath (Join-Path $source $sourceKey)).Hash -eq (Get-FileHash -LiteralPath (Join-Path $directory $file.path)).Hash) "$Name content mismatch"
         Assert $file.msiHashVerified "$Name MSI hash unchecked"
     }
 }
@@ -150,12 +164,7 @@ try {
             $sourceFile = Join-Path $source $key
             $component = if ($index -eq 2) { 'C2' } else { 'C1' }
             Sql $database 'INSERT INTO `File` (`File`, `Component_`, `FileName`, `FileSize`, `Attributes`, `Sequence`) VALUES (?, ?, ?, ?, ?, ?)' @($key, $component, $names[$index - 1], [int](Get-Item -LiteralPath $sourceFile).Length, 0, $index)
-            $hash = Com-Call $installer 'FileHash' @($sourceFile, 0)
-            try {
-                $values = @($key, 0)
-                for ($i = 1; $i -le 4; $i++) { $values += [int](Com-Get $hash 'IntegerData' @($i)) }
-                Sql $database 'INSERT INTO `MsiFileHash` (`File_`, `Options`, `HashPart1`, `HashPart2`, `HashPart3`, `HashPart4`) VALUES (?, ?, ?, ?, ?, ?)' $values
-            } finally { [Runtime.InteropServices.Marshal]::FinalReleaseComObject($hash) | Out-Null }
+            Add-FileHash $database $key $sourceFile
         }
         Embed-Cab $database $cabinet
         $summary = Com-Get $database 'SummaryInformation' @(20)
@@ -276,14 +285,14 @@ try {
     $loose = Variant 'loose' { param($db)
         Sql $db 'UPDATE `Media` SET `Cabinet` = ?' @($null)
         Sql $db 'UPDATE `Directory` SET `DefaultDir` = ? WHERE `Directory` = ?' @('测试 App:source-layout','APP')
-        Sql $db 'UPDATE `File` SET `Attributes` = ?' @(8192)
+        Set-WordCount $db $null
     }
     Run-App @('--quiet',$loose) 0 | Out-Null
     Check-Content 'loose'
     $looseSequence = Variant 'loose-sequence' { param($db)
         Sql $db 'UPDATE `Media` SET `Cabinet` = ?' @($null)
         Sql $db 'UPDATE `Directory` SET `DefaultDir` = ? WHERE `Directory` = ?' @('测试 App:source-layout','APP')
-        Sql $db 'UPDATE `File` SET `Attributes` = ?' @(8192)
+        Set-WordCount $db 0
         Sql $db 'UPDATE `File` SET `Sequence` = ?' @(1)
     }
     Run-App @('--quiet',$looseSequence) 0 | Out-Null
@@ -296,16 +305,25 @@ try {
         Sql $db 'DELETE FROM `MsiFileHash` WHERE `File_` = ?' @('F1')
         Sql $db 'INSERT INTO `File` (`File`, `Component_`, `FileName`, `FileSize`, `Attributes`, `Sequence`) VALUES (?, ?, ?, ?, ?, ?)' @($longKey,'C1',$names[0],[int](Get-Item -LiteralPath (Join-Path $source 'F1')).Length,0,1)
         Sql $db 'UPDATE `File` SET `FileName` = ? WHERE `File` = ?' @($names[0],'F4')
-        $hash = Com-Call $installer 'FileHash' @((Join-Path $source 'F1'),0)
-        try {
-            $values = @($longKey,0)
-            for ($i = 1; $i -le 4; $i++) { $values += [int](Com-Get $hash 'IntegerData' @($i)) }
-            Sql $db 'INSERT INTO `MsiFileHash` (`File_`, `Options`, `HashPart1`, `HashPart2`, `HashPart3`, `HashPart4`) VALUES (?, ?, ?, ?, ?, ?)' $values
-        } finally { [Runtime.InteropServices.Marshal]::FinalReleaseComObject($hash) | Out-Null }
+        Add-FileHash $db $longKey (Join-Path $source 'F1')
         Embed-Cab $db $longCab -Update
     }
     Run-App @('--quiet',$longId) 0 | Out-Null
     Check-Content 'long-key'
+    $caseCab = Make-Cab 'case-keys.cab' @('F3','F4') -Aliases @{F4='f1'}
+    $caseKeys = Variant 'case-keys' { param($db)
+        $sourceFile = Join-Path $source 'F4'
+        Sql $db 'DELETE FROM `File` WHERE `File` = ?' @('F4')
+        Sql $db 'INSERT INTO `File` (`File`, `Component_`, `FileName`, `FileSize`, `Attributes`, `Sequence`) VALUES (?, ?, ?, ?, ?, ?)' @('f1','C1',$names[3],[int](Get-Item -LiteralPath $sourceFile).Length,0,4)
+        Sql $db 'DELETE FROM `MsiFileHash` WHERE `File_` = ?' @('F4')
+        Add-FileHash $db 'f1' $sourceFile
+        Sql $db 'UPDATE `Media` SET `LastSequence` = ?, `Cabinet` = ?' @(2,'#case.cab')
+        Sql $db 'INSERT INTO `Media` (`DiskId`, `LastSequence`, `Cabinet`) VALUES (?, ?, ?)' @(2,4,'#Case.cab')
+        Embed-Cab $db $cab1 -Name 'case.cab'
+        Embed-Cab $db $caseCab -Name 'Case.cab'
+    }
+    Run-App @('--quiet',$caseKeys) 0 | Out-Null
+    Check-Content 'case-keys' 'f1' 'F4'
     $empty = Variant 'configuration-only' { param($db)
         Sql $db 'DELETE FROM `File`'
         Sql $db 'DELETE FROM `MsiFileHash`'
@@ -318,10 +336,25 @@ try {
         Sql $db 'UPDATE `Directory` SET `DefaultDir` = ? WHERE `Directory` = ?' @('测试 App:source-layout','APP')
         Sql $db 'UPDATE `Media` SET `Cabinet` = ?' @('#part1.cab')
         Embed-Cab $db $cab1 -Name 'part1.cab'
-        Sql $db 'UPDATE `File` SET `Attributes` = ? WHERE `Sequence` > ?' @(8192,2)
+        Set-WordCount $db 0
+        Sql $db 'UPDATE `File` SET `Attributes` = ? WHERE `Sequence` <= ?' @(16384,2)
     }
     Run-App @('--quiet',$mixed) 0 | Out-Null
     Check-Content 'mixed'
+    [IO.File]::Copy((Join-Path $source 'F3'), (Join-Path $root 'empty.dat'))
+    [IO.File]::Copy((Join-Path $source 'F4'), (Join-Path $root 'APP~1.EXE'))
+    $mixedRoot = Variant 'mixed-root' { param($db)
+        Sql $db 'UPDATE `Media` SET `Cabinet` = ?' @('#part1.cab')
+        Embed-Cab $db $cab1 -Name 'part1.cab'
+        Sql $db 'UPDATE `File` SET `Attributes` = ? WHERE `Sequence` > ?' @(8192,2)
+        Sql $db 'UPDATE `File` SET `FileName` = ? WHERE `File` = ?' @('APP~1.EXE|app.exe','F4')
+        Set-WordCount $db 3
+    }
+    $mixedRootList = (Run-App @('--quiet','--list',$mixedRoot) 0).Out | ConvertFrom-Json
+    Assert ($mixedRootList.files[3].sourceExpression -ceq 'APP~1.EXE') 'Mixed source did not use the short name at the source root.'
+    Assert ($mixedRootList.files[3].path -eq 'ProgramFilesFolder/测试 App/app.exe') 'Mixed source changed the target path.'
+    Run-App @('--quiet',$mixedRoot) 0 | Out-Null
+    Check-Content 'mixed-root'
     $shortRoot = Join-Path $root 'SHORT'
     [IO.Directory]::CreateDirectory((Join-Path $shortRoot 'SRC')) | Out-Null
     foreach ($pair in @(@('F1','README~1.TXT'),@('F2','SRC\data.bin'),@('F3','empty.dat'),@('F4','app.exe'))) {
@@ -331,9 +364,7 @@ try {
         Sql $db 'UPDATE `Media` SET `Cabinet` = ?' @($null)
         Sql $db 'UPDATE `Directory` SET `DefaultDir` = ? WHERE `Directory` = ?' @('测试 App:SHORT|not-the-source','APP')
         Sql $db 'UPDATE `Directory` SET `DefaultDir` = ? WHERE `Directory` = ?' @('子目录:SRC|other','NESTED')
-        $summary = Com-Get $db 'SummaryInformation' @(1)
-        try { Com-Set $summary 'Property' @(15,1); Com-Call $summary 'Persist' }
-        finally { [Runtime.InteropServices.Marshal]::FinalReleaseComObject($summary) | Out-Null }
+        Set-WordCount $db 1
     }
     Run-App @('--quiet',$short) 0 | Out-Null
     Check-Content 'short-source'
@@ -342,17 +373,17 @@ try {
     $failures += @{ Path = (Variant 'loose-reparse' { param($db)
         Sql $db 'UPDATE `Media` SET `Cabinet` = ?' @($null)
         Sql $db 'UPDATE `Directory` SET `DefaultDir` = ? WHERE `Directory` = ?' @('测试 App:loose-junction','APP')
-        Sql $db 'UPDATE `File` SET `Attributes` = ?' @(8192)
+        Set-WordCount $db 0
     }); Code = 5 }
     $failures += @{ Path = (Variant 'loose-missing' { param($db)
         Sql $db 'UPDATE `Media` SET `Cabinet` = ?' @($null)
         Sql $db 'UPDATE `Directory` SET `DefaultDir` = ? WHERE `Directory` = ?' @('测试 App:missing-source','APP')
-        Sql $db 'UPDATE `File` SET `Attributes` = ?' @(8192)
+        Set-WordCount $db 0
     }); Code = 30 }
     $failures += @{ Path = (Variant 'loose-badhash' { param($db)
         Sql $db 'UPDATE `Media` SET `Cabinet` = ?' @($null)
         Sql $db 'UPDATE `Directory` SET `DefaultDir` = ? WHERE `Directory` = ?' @('测试 App:source-layout','APP')
-        Sql $db 'UPDATE `File` SET `Attributes` = ?' @(8192)
+        Set-WordCount $db 0
         Sql $db 'UPDATE `MsiFileHash` SET `HashPart1` = ? WHERE `File_` = ?' @(0,'F1')
     }); Code = 13 }
     $failures += @{ Path = (Variant 'external-missing' { param($db) Sql $db 'UPDATE `Media` SET `Cabinet` = ?' @('absent.cab') }); Code = 30 }
@@ -365,6 +396,12 @@ try {
     $failures += @{ Path = (Variant 'cycle' { param($db) Sql $db 'UPDATE `Directory` SET `Directory_Parent` = ? WHERE `Directory` = ?' @('NESTED', 'APP') }); Code = 13 }
     $failures += @{ Path = (Variant 'badsize' { param($db) Sql $db 'UPDATE `File` SET `FileSize` = ? WHERE `File` = ?' @(12345, 'F1') }); Code = 13 }
     $failures += @{ Path = (Variant 'badhash' { param($db) Sql $db 'UPDATE `MsiFileHash` SET `HashPart1` = ? WHERE `File_` = ?' @(0, 'F1') }); Code = 13 }
+    $failures += @{ Path = (Variant 'hash-key-case' { param($db)
+        Sql $db 'DELETE FROM `MsiFileHash` WHERE `File_` = ?' @('F1')
+        Add-FileHash $db 'f1' (Join-Path $source 'F1')
+    }); Code = 13 }
+    $wrongCaseCab = Make-Cab 'wrong-case.cab' @('F1','F2','F3','F4') -Aliases @{F1='f1'}
+    $failures += @{ Path = (Variant 'cab-key-case' { param($db) Embed-Cab $db $wrongCaseCab -Update }); Code = 13 }
     $failures += @{ Path = (Variant 'missing' { param($db) Sql $db 'UPDATE `Media` SET `Cabinet` = ?' @('#absent.cab') }); Code = 13 }
     $brokenCab = Join-Path $root 'broken.cab'
     $bytes = [IO.File]::ReadAllBytes($cabinet)

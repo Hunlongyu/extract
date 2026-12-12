@@ -74,18 +74,18 @@ PE 定位器解析 PE32 与 PE32+，检查节和目录边界。不能仅用“�
 
 MSI 的本项目实现分为“读取系统数据库记录”和“解析安装包语义”两层。通过 `MsiOpenDatabaseW(..., MSIDBOPEN_READONLY, ...)`、查询与流读取 API 获得数据；本项目完成关联、文件计划及提取。只读数据库模式由系统提供，不调用任何安装动作。[API 模式说明](https://learn.microsoft.com/en-us/windows/win32/api/msiquery/nf-msiquery-msiopendatabasea)
 
-0.5.0 已实现内嵌/外置的多个独立 CAB、松散文件与混合源。跨卷续接、管理映像、MST/MSP 和安装动作仍不支持。处理流程：
+支持内嵌和外置的多个独立 CAB、[CAB 跨卷续接](split-volumes.md)、松散文件与混合源。
 
 1. 读取 File、Component、Directory、Media、Summary Information，必要时读取 MsiFileHash。
 2. File 关联 Component，再关联 Directory；解析短名/长名、源/目标目录规则与根标识，构建输出树。[File 表](https://learn.microsoft.com/en-us/windows/win32/msi/file-table)、[Directory 表](https://learn.microsoft.com/en-us/windows/win32/msi/directory-table)
-3. 根据文件压缩标志与摘要中的默认压缩状态区分 CAB 和松散文件。
+3. 根据文件压缩标志与摘要中的默认压缩状态区分 CAB 和松散文件。缺少 `Word Count` 时按默认未压缩处理。[Word Count 摘要属性](https://learn.microsoft.com/en-us/windows/win32/msi/word-count-summary)
 4. 结合 Sequence 与 Media.LastSequence 定位媒体；`#` 开头的 Cabinet 从内部流读取，其余从允许的同目录媒体集合读取。[Media 表](https://learn.microsoft.com/en-us/windows/win32/msi/media-table)
-5. 自行解析 CAB 文件表并按成员标识关联到 File 条目，FDI 受控回调只写入规划后的路径；松散文件按 source 布局和长短源名称标志读取。跨卷文件拒绝，缺失本地来源给出具体文件名。
-6. 比较预期清单、大小和可用校验；保存目录及条件映射，不执行 CostFinalize、CustomAction、脚本或 `msiexec /a`。
+5. 自行解析 CAB 文件表，按区分大小写的成员标识关联到 File 条目。FDI 受控回调只写入规划后的路径。默认压缩的混合包从 MSI 同目录读取松散文件，默认未压缩的包按 Directory 的源目录树读取，文件名按摘要中的长短名称标志选择。缺失本地来源时报告具体文件名。[CAB 成员关联](https://learn.microsoft.com/en-us/windows/win32/msi/including-a-cabinet-file-in-an-installation)
+6. 核对文件清单、大小和可用的 `MsiFileHash`，保存输出路径与源文件映射。提取过程只调用只读数据库和文件 API。
 
 参考入口：[lessmsi 的 Wixtracts.cs](https://github.com/activescott/lessmsi/blob/master/src/LessMsi.Core/Msi/Wixtracts.cs)。参考其数据关系，用 C++ 实现模块，不把 C# 程序作为运行依赖。
 
-当前提取 File 表静态描述的源文件，不模拟安装选择条件、DuplicateFiles 动作、补丁或 MST 变换，也不导出 Binary 辅助流。空 File 表的配置型 MSI 输出零文件清单和说明。系统目录属性映射到输出树里的逻辑目录，未知属性保留标识。
+当前提取 File 表静态描述的源文件，不模拟安装选择条件或 DuplicateFiles 动作。管理映像、补丁、MST 变换和 Binary 辅助流超出当前提取范围。空 File 表的配置型 MSI 输出零文件清单和说明。系统目录属性映射到输出树里的逻辑目录，未知属性保留标识。
 
 共享 CAB 层还服务于独立 `.cab`、PE 附加区 CAB 与 Burn；校验标准 Microsoft CAB 1.3 的头部、文件表、计数、编码和数据边界。多个独立 CAB 与跨卷续接是不同能力，InstallShield 私有 CAB 也不是此格式。
 

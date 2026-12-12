@@ -14,6 +14,25 @@ import uuid
 def check(value, message):
     if not value: raise AssertionError(message)
 
+def rename_embedded_cab(dest, cabinets, old_name, new_name):
+    old_link, new_link = ((name + '\0').encode('ascii') for name in (old_name, new_name))
+    check(len(old_link) == len(new_link), 'CAB link rename would change offsets')
+    dest.mkdir()
+    renamed = []
+    for cab in cabinets:
+        source = Path(cab['source'])
+        data = source.read_bytes()
+        file_table = struct.unpack_from('<I', data, 16)[0]
+        header = data[:file_table]
+        updated = header.replace(old_link, new_link)
+        if updated != header:
+            source = dest / source.name
+            source.write_bytes(updated + data[file_table:])
+        name = new_name if cab['name'] == old_name else cab['name']
+        renamed.append(cab | {'name': name, 'source': str(source)})
+    check(any(dest.iterdir()), 'CAB link to renamed volume was missing')
+    return renamed
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--executable', required=True, type=Path)
@@ -34,7 +53,21 @@ def main():
         r = subprocess.run(list(map(str, args)), cwd=cwd, capture_output=True, timeout=120)
         check(r.returncode == 0, f'fixture compiler failed: {r.stdout!r} {r.stderr!r}')
         return r
-    def run(package, expected=0, message=None):
+    def make_cab(dest, name, payloads, method='MSZIP', split=False):
+        dest.mkdir()
+        directives = ['.Set Cabinet=ON', '.Set Compress=' + ('OFF' if method == 'NONE' else 'ON'),
+                      '.Set CompressionType=' + ('MSZIP' if method == 'NONE' else method),
+                      f'.Set CabinetNameTemplate={name}', f'.Set DiskDirectoryTemplate="{dest}"',
+                      f'.Set RptFileName="{root / "cab.rpt"}"', f'.Set InfFileName="{root / "cab.inf"}"']
+        if split: directives += ['.Set MaxCabinetSize=131072', '.Set MaxDiskSize=131072']
+        directives += [f'"{source / filename}" {filename}' for filename in payloads]
+        ddf = root / 'fixture.ddf'; ddf.write_text('\n'.join(directives), encoding='mbcs')
+        command([Path(os.environ['SystemRoot']) / 'System32/makecab.exe', '/F', ddf])
+    def make_msi(spec):
+        spec_path = root / 'msi-spec.json'; spec_path.write_text(json.dumps(spec), encoding='utf-8')
+        command(['pwsh', '-NoProfile', '-File', Path(__file__).with_name('make_spanned_msi.ps1'), '-Spec', spec_path])
+        return Path(spec['output'])
+    def run(package, expected=0, message=None, payloads=None):
         inputs = {f.name: hashlib.sha256(f.read_bytes()).hexdigest() for f in package.parent.iterdir() if f.is_file()}
         output = root / ('output-' + uuid.uuid4().hex); output.mkdir()
         r = subprocess.run([exe, '--quiet', '--layout', 'original', '--output', output, package], capture_output=True, env=env, timeout=120)
@@ -48,11 +81,13 @@ def main():
             check(not list(output.iterdir()), 'failed package committed output'); return
         targets = list(output.iterdir()); check(len(targets) == 1, 'output directory count')
         report = json.loads((targets[0] / '_extract-report.json').read_text(encoding='utf-8'))
-        check(report['status'] == 'complete' and len(report['files']) == len(known), 'file catalog incomplete')
-        for f in report['files']:
-            name = Path(f['originalPath'].replace('\\', '/')).name
-            check((targets[0] / f['path']).read_bytes() == known[name], f'payload mismatch {name}')
-            check(f['sha256'] == hashlib.sha256(known[name]).hexdigest(), 'output digest')
+        if payloads is None: payloads = known
+        entries = {Path(f['originalPath'].replace('\\', '/')).name: f for f in report['files']}
+        check(report['status'] == 'complete' and len(report['files']) == len(payloads)
+              and entries.keys() == payloads.keys(), 'file catalog incomplete')
+        for name, f in entries.items():
+            check((targets[0] / f['path']).read_bytes() == payloads[name], f'payload mismatch {name}')
+            check(f['sha256'] == hashlib.sha256(payloads[name]).hexdigest(), 'output digest')
             if report['format'] == 'Inno Setup': check(f['sourceHashVerified'], 'Inno source hash missing')
             if report['format'] == 'MSI': check(f['msiHashVerified'], 'MSI file hash missing')
         record.update(format=report['format'], files=len(report['files']))
@@ -96,14 +131,8 @@ ReserveBytes=0
     known['large.dat'] = random.Random(301).randbytes(720013)
     (source / 'large.dat').write_bytes(known['large.dat'])
     for method in (('MSZIP', 'LZX', 'NONE') if args.only != 'inno' else ()):
-        dest = root / ('cab-' + method); dest.mkdir()
-        directives = ['.Set Cabinet=ON', '.Set Compress=' + ('OFF' if method == 'NONE' else 'ON'),
-                      '.Set CompressionType=' + ('MSZIP' if method == 'NONE' else method),
-                      '.Set CabinetNameTemplate=volume*.cab', '.Set MaxCabinetSize=131072', '.Set MaxDiskSize=131072',
-                      f'.Set DiskDirectoryTemplate="{dest}"', f'.Set RptFileName="{root / "cab.rpt"}"', f'.Set InfFileName="{root / "cab.inf"}"']
-        directives += [f'"{source / name}" {name}' for name in known]
-        ddf = root / 'fixture.ddf'; ddf.write_text('\n'.join(directives), encoding='mbcs')
-        command([Path(os.environ['SystemRoot']) / 'System32/makecab.exe', '/F', ddf])
+        dest = root / ('cab-' + method)
+        make_cab(dest, 'volume*.cab', known, method, split=True)
         cabs = sorted(dest.glob('*.cab'), key=lambda f: int(f.stem[6:])); check(len(cabs) >= 3, 'CAB did not span')
         for cab in (cabs[0], cabs[len(cabs)//2], cabs[-1]): run(cab)
         if method == 'MSZIP':
@@ -122,6 +151,7 @@ ReserveBytes=0
                     if folder not in (0xfffd, 0xffff): last += 1
                     at = b.index(0, at + 16) + 1
                 cabinet_sequences.append(last)
+            case_name = cabs[1].name.capitalize()
             for mode in ('external', 'embedded', 'mixed'):
                 msi_dir = root / ('msi-' + mode); msi_dir.mkdir()
                 spec = {'output': str(msi_dir / 'split.msi'),
@@ -130,17 +160,41 @@ ReserveBytes=0
                     embedded = mode == 'embedded' or (mode == 'mixed' and i % 2 == 0)
                     spec['cabs'].append({'name': cab.name, 'source': str(cab), 'embedded': embedded, 'lastSequence': cabinet_sequences[i]})
                     if not embedded: shutil.copyfile(cab, msi_dir / cab.name)
-                spec_path = root / 'msi-spec.json'; spec_path.write_text(json.dumps(spec), encoding='utf-8')
-                command(['pwsh', '-NoProfile', '-File', Path(__file__).with_name('make_spanned_msi.ps1'), '-Spec', spec_path])
-                run(msi_dir / 'split.msi')
+                run(make_msi(spec))
+                if mode == 'mixed': continue
+                case_cabs = spec['cabs'].copy()
+                case_cabs[1] = case_cabs[1] | {'name': case_name}
                 if mode == 'external':
                     bad = variant(msi_dir, 'msi-missing'); (bad / cabs[1].name).unlink(); run(bad / 'split.msi', 30, cabs[1].name)
-                if mode == 'embedded':
+                    case_dir = root / 'msi-external-case'; case_dir.mkdir()
+                    for cab in case_cabs: shutil.copyfile(cab['source'], case_dir / cab['name'])
+                    run(make_msi(spec | {'output': str(case_dir / 'split.msi'), 'cabs': case_cabs}))
+                else:
                     # A chain name outside Media must never cause filesystem fallback.
-                    spec['output'] = str(msi_dir / 'undeclared.msi'); spec['cabs'].pop(1)
-                    spec_path.write_text(json.dumps(spec), encoding='utf-8')
-                    command(['pwsh', '-NoProfile', '-File', Path(__file__).with_name('make_spanned_msi.ps1'), '-Spec', spec_path])
-                    run(msi_dir / 'undeclared.msi', 13, 'Media 未声明')
+                    run(make_msi(spec | {'output': str(msi_dir / 'undeclared.msi'),
+                                         'cabs': spec['cabs'][:1] + spec['cabs'][2:]}), 13, 'Media 未声明')
+                    run(make_msi(spec | {'output': str(msi_dir / 'wrong-case.msi'),
+                                         'cabs': case_cabs}), 13, 'Media 未声明')
+
+                    chain_cabs = rename_embedded_cab(root / 'cab-embedded-case', spec['cabs'], cabs[2].name, case_name)
+                    run(make_msi(spec | {'output': str(msi_dir / 'same-chain.msi'), 'cabs': chain_cabs}))
+
+                    extra_name, extra_payload = 'independent.txt', b'independent CAB member\n'
+                    extra_source = source / extra_name; extra_source.write_bytes(extra_payload)
+                    extra_dir = root / 'cab-independent'
+                    make_cab(extra_dir, case_name, [extra_name])
+                    extra_cab = {'name': case_name, 'source': str(extra_dir / case_name), 'embedded': True,
+                                 'lastSequence': cabinet_sequences[-1] + 1}
+                    run(make_msi({'output': str(msi_dir / 'case-distinct.msi'),
+                                  'cabs': spec['cabs'] + [extra_cab],
+                                  'files': spec['files'] + [{'name': extra_name, 'source': str(extra_source)}]}),
+                        payloads=known | {extra_name: extra_payload})
+
+                    shutil.copyfile(cabs[1], msi_dir / case_name)
+                    external_cab = {'name': case_name, 'source': str(cabs[1]), 'embedded': False,
+                                    'lastSequence': cabinet_sequences[-1]}
+                    run(make_msi(spec | {'output': str(msi_dir / 'ambiguous.msi'),
+                                         'cabs': spec['cabs'] + [external_cab]}), 13, '存在歧义')
             bad = variant(dest, 'cab-missing'); (bad / cabs[1].name).unlink(); run(bad / cabs[0].name, 30, cabs[1].name)
             bad = variant(dest, 'cab-wrong-set'); f=bad/cabs[1].name; b=bytearray(f.read_bytes()); b[32] ^= 1; f.write_bytes(b); run(bad/cabs[0].name,13,'集合')
             bad = variant(dest, 'cab-wrong-index'); f=bad/cabs[1].name; b=bytearray(f.read_bytes()); b[34] ^= 1; f.write_bytes(b); run(bad/cabs[0].name,13,'编号')

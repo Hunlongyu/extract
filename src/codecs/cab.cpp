@@ -8,19 +8,40 @@
 #include <cstdlib>
 #include <cstring>
 #include <map>
-#include <set>
 
 namespace extract::codecs {
+bool CabinetNames::FileNameLess::operator()(const std::wstring& a, const std::wstring& b) const {
+    return CompareStringOrdinal(a.data(), static_cast<int>(a.size()), b.data(), static_cast<int>(b.size()), TRUE) == CSTR_LESS_THAN;
+}
+bool CabinetNames::add(const std::wstring& name, std::size_t index, bool embedded) {
+    return embedded ? streams_.emplace(name, index).second : files_.emplace(name, index).second;
+}
+std::optional<std::size_t> CabinetNames::find(const std::wstring& name) const {
+    const auto stream = streams_.find(name);
+    const auto file = files_.find(name);
+    if (stream != streams_.end()) {
+        require(file == files_.end(), Status::corrupt, L"MSI CAB 分卷名称在内嵌/外置媒体间存在歧义。");
+        return stream->second;
+    }
+    if (file != files_.end()) return file->second;
+    return std::nullopt;
+}
+
 namespace {
 struct Volume {
-    io::Bytes bytes;
+    CabinetSource source;
     std::string name, previous, next;
     std::uint16_t set = 0, index = 0;
     std::vector<CabMember> members;
 };
-struct NameLess {
-    bool operator()(const std::wstring& a, const std::wstring& b) const {
-        return CompareStringOrdinal(a.data(), static_cast<int>(a.size()), b.data(), static_cast<int>(b.size()), TRUE) == CSTR_LESS_THAN;
+struct VolumeChain {
+    std::map<std::size_t, Volume> volumes;
+    CabinetNames names;
+
+    const Volume* find(const std::string& name) const {
+        if (name.empty()) return nullptr;
+        const auto index = names.find(cabinet_path(name));
+        return index ? &volumes.at(*index) : nullptr;
     }
 };
 std::string cab_string(io::Reader& r, std::size_t limit) {
@@ -28,11 +49,9 @@ std::string cab_string(io::Reader& r, std::size_t limit) {
     for (;;) { const auto c = r.u8(); if (!c) return value;
         require(value.size() < limit, Status::corrupt, L"CAB 字符串过长。"); value += static_cast<char>(c); }
 }
-bool same_cabinet(const std::string& a, const std::string& b) {
-    return !a.empty() && !b.empty() && platform::equal_name(cabinet_path(a), cabinet_path(b));
-}
-Volume read_volume(io::Bytes bytes) {
-    Volume volume; volume.bytes = bytes;
+Volume read_volume(CabinetSource source) {
+    Volume volume; volume.source = source;
+    const auto bytes = source.bytes;
     require(bytes.size() <= static_cast<std::uint64_t>((std::numeric_limits<long>::max)()),
         Status::unsupported, L"此 CAB 超出 Windows FDI 的有符号 32 位定位范围。");
     io::Reader r(bytes);
@@ -115,7 +134,7 @@ std::string cabinet_name(const std::wstring& name) {
             Status::unsupported, L"CAB 分卷名称编码失败。"); return value;
 }
 std::vector<CabMember> cab_members(io::Bytes bytes) {
-    auto volume = read_volume(bytes);
+    auto volume = read_volume({bytes});
     require(volume.previous.empty() && volume.next.empty(), Status::unsupported, L"此容器尚未接入 CAB 跨卷来源。");
     return std::move(volume.members);
 }
@@ -157,7 +176,7 @@ struct Context {
     std::size_t next_member = 0;
     std::exception_ptr error;
     std::size_t allocated = 0;
-    const std::vector<Volume>* volumes = nullptr;
+    const VolumeChain* chain = nullptr;
     std::size_t root_volume = 0;
 };
 thread_local Context* current = nullptr;
@@ -178,10 +197,10 @@ void DIAMONDAPI release(void* value) noexcept {
 INT_PTR DIAMONDAPI open(char* name, int, int) noexcept {
     try {
         io::Bytes bytes = current->bytes;
-        if (current->volumes) {
-            const auto& volumes = *current->volumes;
-            const auto found = std::find_if(volumes.begin(), volumes.end(), [&](const auto& v) { return same_cabinet(v.name, name); });
-            require(found != volumes.end(), Status::unsafe_path, L"CAB 解码请求了未经校验的分卷。"); bytes = found->bytes;
+        if (current->chain) {
+            const auto* volume = current->chain->find(name);
+            require(volume != nullptr, Status::unsafe_path, L"CAB 解码请求了未经校验的分卷。");
+            bytes = volume->source.bytes;
         } else require(std::strcmp(name, "payload.cab") == 0, Status::unsupported, L"CAB 解码不得打开其它文件。");
         const auto id = current->next_reader++; current->readers.emplace(id, Context::Reader{bytes, 0}); return id;
     } catch (...) { current->error = std::current_exception(); return -1; }
@@ -224,14 +243,13 @@ INT_PTR DIAMONDAPI notify(FDINOTIFICATIONTYPE type, PFDINOTIFICATION n) noexcept
     try {
         auto& c = *current;
         if (type == fdintNEXT_CABINET) {
-            require(c.volumes && n->fdie == FDIERROR_NONE, Status::corrupt, L"CAB 续接失败：" + cabinet_path(n->psz1));
-            const auto& volumes = *c.volumes;
-            const auto found = std::find_if(volumes.begin(), volumes.end(), [&](const auto& v) { return same_cabinet(v.name, n->psz1); });
-            require(found != volumes.end() && found->set == n->setID && found->index == n->iCabinet,
+            require(c.chain && n->fdie == FDIERROR_NONE, Status::corrupt, L"CAB 续接失败：" + cabinet_path(n->psz1));
+            const auto* volume = c.chain->find(n->psz1);
+            require(volume && volume->set == n->setID && volume->index == n->iCabinet,
                     Status::corrupt, L"CAB 续接请求与已校验卷链不符。"); n->psz3[0] = '\0'; return 0;
         }
         if (type == fdintPARTIAL_FILE) {
-            require(c.volumes && c.root_volume > 0, Status::corrupt, L"CAB 缺少文件起始分卷。"); return 0;
+            require(c.chain && c.root_volume > c.chain->volumes.begin()->first, Status::corrupt, L"CAB 缺少文件起始分卷。"); return 0;
         }
         if (type == fdintCOPY_FILE) {
             require(!c.entry && c.next_member < c.members.size(), Status::corrupt, L"CAB 成员顺序无效。");
@@ -261,17 +279,17 @@ INT_PTR DIAMONDAPI notify(FDINOTIFICATIONTYPE type, PFDINOTIFICATION n) noexcept
     } catch (...) { current->destination.reset(); current->error = std::current_exception(); return -1; }
 }
 void decode(io::Bytes bytes, const std::vector<CabMember>& members, std::span<Entry*> targets,
-            io::Output* output, std::vector<std::byte>* memory, const std::vector<Volume>* volumes = nullptr, std::size_t root = 0) {
+            io::Output* output, std::vector<std::byte>* memory, const VolumeChain* chain = nullptr, std::size_t root = 0) {
     log::Scope step(L"cab.decode");
     require(!current && targets.size() == members.size(), Status::internal_error, L"CAB 解码参数无效。");
-    Context context{bytes, members, targets, output, memory, {}, 2, platform::Handle{}, nullptr, 0, 0, {}, 0, volumes, root};
+    Context context{bytes, members, targets, output, memory, {}, 2, platform::Handle{}, nullptr, 0, 0, {}, 0, chain, root};
     current = &context;
     struct Reset { ~Reset() { current = nullptr; } } reset;
     ERF error{};
     const auto fdi = FDICreate(allocate, release, open, read, write, close, seek, cpuUNKNOWN, &error);
     require(fdi != nullptr, Status::limit_exceeded, L"无法创建 CAB 解码器。");
     struct Guard { HFDI fdi; ~Guard() { FDIDestroy(fdi); } } guard{fdi};
-    std::string name = volumes ? (*volumes)[root].name : "payload.cab"; char directory[] = "";
+    std::string name = chain ? chain->volumes.at(root).name : "payload.cab"; char directory[] = "";
     const auto copied = FDICopy(fdi, name.data(), directory, 0, notify, nullptr, &context);
     if (!copied || context.error) log::detail(log::Level::error, L"cab.decode_failed", [&] {
         return L"FDI=" + std::to_wstring(error.erfOper) + L"; file=" + (context.entry ? context.entry->path.wstring() : L"<metadata>");
@@ -284,22 +302,21 @@ void decode(io::Bytes bytes, const std::vector<CabMember>& members, std::span<En
 }
 }
 struct CabinetSet::Impl {
-    std::vector<Volume> volumes;
+    VolumeChain chain;
     std::vector<CabMember> members;
-    std::vector<std::vector<CabMember>> starts;
-    Impl(io::Bytes bytes, std::string name, const std::function<io::Bytes(const std::string&)>& resolver) {
-        auto current_volume = read_volume(bytes); current_volume.name = std::move(name);
+    Impl(CabinetSource first, std::string name, const Resolver& resolver) {
+        auto current_volume = read_volume(first); current_volume.name = std::move(name);
         // 单卷不依赖物理文件名，保留中文及 Unicode 路径支持。
         if (current_volume.previous.empty() && current_volume.next.empty()) current_volume.name = "payload.cab";
-        std::map<unsigned, Volume> found;
-        std::map<std::wstring, unsigned, NameLess> names;
+        auto& found = chain.volumes;
         std::uint64_t metadata = 0;
         const auto add = [&](Volume volume) {
             auto amount = static_cast<std::uint64_t>(sizeof(Volume)) + volume.name.size() + volume.previous.size() + volume.next.size();
             for (const auto& m : volume.members) amount = checked_size_sum(amount, sizeof(CabMember) + m.name.size() + m.decoded_name.size() * sizeof(wchar_t));
             metadata = checked_size_sum(metadata, amount);
             require(metadata <= 64 * 1024 * 1024, Status::limit_exceeded, L"CAB 卷链文件表超过 64 MiB 元数据预算。");
-            require(names.emplace(cabinet_path(volume.name), volume.index).second, Status::corrupt, L"CAB 分卷名称重复。");
+            require(chain.names.add(cabinet_path(volume.name), volume.index, volume.source.embedded),
+                    Status::corrupt, L"CAB 分卷名称重复。");
             require(found.emplace(volume.index, std::move(volume)).second, Status::corrupt, L"CAB 卷序号重复。");
         };
         const auto selected = current_volume.index;
@@ -307,7 +324,7 @@ struct CabinetSet::Impl {
         const auto load = [&](const std::string& filename) {
             const auto path = cabinet_path(filename);
             log::write(log::Level::info, L"cab.open_volume", path);
-            try { auto v = read_volume(resolver(filename)); v.name = filename; return v; }
+            try { auto v = read_volume(resolver(path)); v.name = filename; return v; }
             catch (const Failure& e) { throw Failure(e.status, L"读取 CAB 分卷失败：" + path + L"；" + e.message, e.native_code); }
         };
         for (auto at = selected; !found.at(at).previous.empty();) {
@@ -327,18 +344,19 @@ struct CabinetSet::Impl {
                 add(std::move(next));
             }
             const auto& next = found.at(at + 1);
-            require(at < 65535 && next.index == at + 1 && next.set == v.set && same_cabinet(next.name, v.next),
+            require(at < 65535 && next.index == at + 1 && next.set == v.set && chain.find(v.next) == &next,
                     Status::corrupt, L"CAB 后卷编号、集合或链接不符。");
-            const auto previous = next.previous.empty() ? names.end() : names.find(cabinet_path(next.previous));
-            require(previous != names.end() && previous->second <= at,
+            const auto* previous = chain.find(next.previous);
+            require(previous && previous->index <= at,
                     Status::corrupt, L"CAB 前卷链接不属于已校验的卷链。");
             ++at;
         }
         std::vector<CabMember> pending;
         auto expected_index = found.begin()->first;
+        const Volume* previous = nullptr;
         for (auto& [index, v] : found) {
             require(index == expected_index++, Status::corrupt, L"CAB 卷链不连续。");
-            require(volumes.empty() || same_cabinet(volumes.back().next, v.name),
+            require(!previous || chain.find(previous->next) == &v,
                     Status::corrupt, L"CAB 卷链存在未连接的分卷。");
             std::vector<CabMember> incoming, outgoing, local;
             for (const auto& m : v.members) {
@@ -350,23 +368,24 @@ struct CabinetSet::Impl {
                 require(incoming[i].name == pending[i].name && incoming[i].size == pending[i].size && incoming[i].offset == pending[i].offset,
                         Status::corrupt, L"CAB 跨卷文件名称、大小或偏移不一致。");
             pending = std::move(outgoing); members.insert(members.end(), local.begin(), local.end());
-            starts.push_back(std::move(local)); volumes.push_back(std::move(v));
+            v.members = std::move(local);
+            previous = &v;
         }
         require(pending.empty(), Status::corrupt, L"CAB 跨卷文件缺少结束卷。");
-        require(volumes.back().next.empty(), Status::corrupt, L"CAB 卷链缺少结束卷。");
+        require(found.rbegin()->second.next.empty(), Status::corrupt, L"CAB 卷链缺少结束卷。");
     }
 };
-CabinetSet::CabinetSet(io::Bytes first, std::string name, const std::function<io::Bytes(const std::string&)>& resolver)
+CabinetSet::CabinetSet(CabinetSource first, std::string name, const Resolver& resolver)
     : impl_(std::make_unique<Impl>(first, std::move(name), resolver)) {}
 CabinetSet::~CabinetSet() = default;
 const std::vector<CabMember>& CabinetSet::members() const { return impl_->members; }
-std::size_t CabinetSet::volume_count() const { return impl_->volumes.size(); }
+std::size_t CabinetSet::volume_count() const { return impl_->chain.volumes.size(); }
 void CabinetSet::extract(std::span<Entry*> targets, io::Output& output) {
     require(targets.size() == impl_->members.size(), Status::internal_error, L"CAB 卷链输出数量不符。");
     std::size_t first = 0;
-    for (std::size_t i = 0; i < impl_->volumes.size(); ++i) {
-        const auto count = impl_->starts[i].size();
-        if (count) decode(impl_->volumes[i].bytes, impl_->starts[i], targets.subspan(first, count), &output, nullptr, &impl_->volumes, i);
+    for (const auto& [index, volume] : impl_->chain.volumes) {
+        const auto count = volume.members.size();
+        if (count) decode(volume.source.bytes, volume.members, targets.subspan(first, count), &output, nullptr, &impl_->chain, index);
         first += count;
     }
 }

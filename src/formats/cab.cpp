@@ -37,9 +37,11 @@ struct CabPackage::Impl {
         catalog.input = input.path(); catalog.format = L"CAB"; catalog.format_version = L"1.3";
         io::Reader header(bytes); header.skip(30); const bool spanning = (header.u16() & 3) != 0;
         const auto name = spanning ? codecs::cabinet_name(input.path().filename().wstring()) : std::string("payload.cab");
-        cabinets = std::make_unique<codecs::CabinetSet>(bytes, name, [&](const std::string& next) {
-            auto volume = std::make_unique<io::Input>(input.path().parent_path() / codecs::cabinet_path(next));
-            auto view = volume->bytes(); volumes.push_back(std::move(volume)); return view;
+        cabinets = std::make_unique<codecs::CabinetSet>(codecs::CabinetSource{bytes}, name, [&](const std::wstring& next) {
+            auto volume = std::make_unique<io::Input>(input.path().parent_path() / next);
+            const auto view = volume->bytes();
+            volumes.push_back(std::move(volume));
+            return codecs::CabinetSource{view};
         });
         const auto& members = cabinets->members();
         for (const auto& member : members) {

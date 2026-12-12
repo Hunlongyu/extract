@@ -59,11 +59,6 @@ void rows(MSIHANDLE database, const wchar_t* sql, const std::function<void(MSIHA
         visit(record.value);
     }
 }
-struct NameLess {
-    bool operator()(const std::wstring& a, const std::wstring& b) const {
-        return CompareStringOrdinal(a.data(), static_cast<int>(a.size()), b.data(), static_cast<int>(b.size()), TRUE) == CSTR_LESS_THAN;
-    }
-};
 void identifier(std::wstring_view text) {
     // 近期 Python MSI 的文件和组件键可超过常见的 72 字符列宽。
     require(!text.empty() && text.size() <= 255, Status::corrupt, L"MSI 标识长度无效。");
@@ -83,7 +78,7 @@ bool system_directory(const std::wstring& id) {
         L"LocalAppDataFolder", L"AppDataFolder", L"PersonalFolder", L"StartMenuFolder", L"ProgramMenuFolder",
         L"StartupFolder", L"FontsFolder", L"TempFolder", L"AdminToolsFolder", L"NetHoodFolder",
         L"PrintHoodFolder", L"RecentFolder", L"SendToFolder", L"FavoritesFolder", L"MyPicturesFolder", L"TemplateFolder"})
-        if (platform::equal_name(id, name)) return true;
+        if (id == name) return true;
     return false;
 }
 }
@@ -96,6 +91,7 @@ struct MsiPackage::Impl {
     struct Media { int disk, last; std::wstring cabinet; std::vector<std::size_t> files; };
     struct Source { fs::path path; bool compressed; };
     std::vector<Media> media;
+    codecs::CabinetNames cabinet_names;
     std::vector<Source> sources;
     std::size_t metadata_characters = 0;
 
@@ -142,7 +138,8 @@ struct MsiPackage::Impl {
         INT word_count = 0;
         DWORD text_length = 0;
         check(MsiSummaryInfoGetPropertyW(summary.value, 15, &type, &word_count, nullptr, nullptr, &text_length), L"读取压缩标志失败");
-        require(type == VT_I4, Status::corrupt, L"MSI 摘要缺少源文件压缩标志。");
+        require(type == VT_I4 || type == VT_EMPTY, Status::corrupt, L"MSI 源文件压缩标志类型无效。");
+        if (type == VT_EMPTY) word_count = 0;
         require((word_count & 4) == 0, Status::unsupported, L"暂不支持管理安装映像。");
         const bool default_compressed = (word_count & 2) != 0;
         const bool short_source = (word_count & 1) != 0;
@@ -151,7 +148,7 @@ struct MsiPackage::Impl {
             return short_source ? value.substr(0, value.find(L'|')) : long_name(value);
         };
         struct Directory { std::wstring parent, target, source; fs::path resolved, source_path; int state = 0; };
-        std::map<std::wstring, Directory, NameLess> directories;
+        std::map<std::wstring, Directory> directories;
         rows(database.value, L"SELECT `Directory`, `Directory_Parent`, `DefaultDir` FROM `Directory`", [&](MSIHANDLE r) {
             auto id = text_field(r, 1); identifier(id);
             auto parent = text_field(r, 2); if (!parent.empty()) identifier(parent);
@@ -170,10 +167,10 @@ struct MsiPackage::Impl {
             require(row.state != 1, Status::corrupt, L"MSI 目录父链成环。");
             if (row.state == 2) return row.resolved;
             row.state = 1;
-            if (platform::equal_name(id, L"TARGETDIR")) {
-                require(row.parent.empty() || platform::equal_name(row.parent, id), Status::corrupt, L"TARGETDIR 根目录关系无效。");
+            if (id == L"TARGETDIR") {
+                require(row.parent.empty() || row.parent == id, Status::corrupt, L"TARGETDIR 根目录关系无效。");
             } else {
-                require(!row.parent.empty() && !platform::equal_name(row.parent, id), Status::corrupt, L"MSI 存在额外根目录。");
+                require(!row.parent.empty() && row.parent != id, Status::corrupt, L"MSI 存在额外根目录。");
                 const auto parent = resolve(row.parent, depth + 1);
                 row.source_path = directories.at(row.parent).source_path;
                 if (row.source != L".") { platform::validate_component(row.source); row.source_path /= row.source; }
@@ -188,7 +185,7 @@ struct MsiPackage::Impl {
         };
         for (const auto& [id, row] : directories) { (void)row; (void)resolve(id, 0); }
 
-        std::map<std::wstring, std::wstring, NameLess> components;
+        std::map<std::wstring, std::wstring> components;
         rows(database.value, L"SELECT `Component`, `Directory_` FROM `Component`", [&](MSIHANDLE r) {
             auto id = text_field(r, 1); identifier(id);
             auto directory = text_field(r, 2); (void)resolve(directory, 0);
@@ -196,16 +193,21 @@ struct MsiPackage::Impl {
         });
         int last_sequence = 0;
         int last_disk = 0;
-        std::set<std::wstring, NameLess> cabinet_names;
         rows(database.value, L"SELECT `DiskId`, `LastSequence`, `Cabinet` FROM `Media` ORDER BY `DiskId`", [&](MSIHANDLE r) {
             const auto disk = integer_field(r, 1), last = integer_field(r, 2);
             require(disk > last_disk && last >= last_sequence, Status::corrupt, L"MSI 媒体顺序无效。");
             last_disk = disk; last_sequence = last;
             auto cabinet = text_field(r, 3);
             if (!cabinet.empty()) {
-                require(cabinet_names.insert(cabinet).second, Status::corrupt, L"MSI 媒体重复引用 CAB。");
-                if (cabinet[0] == L'#') require(cabinet.size() > 1, Status::corrupt, L"MSI 内嵌流名称为空。");
-                else platform::validate_component(cabinet);
+                if (cabinet[0] == L'#') {
+                    require(cabinet.size() > 1, Status::corrupt, L"MSI 内嵌流名称为空。");
+                    require(cabinet_names.add(cabinet.substr(1), media.size(), true),
+                            Status::corrupt, L"MSI 媒体重复引用内嵌 CAB。");
+                } else {
+                    platform::validate_component(cabinet);
+                    require(cabinet_names.add(cabinet, media.size(), false),
+                            Status::corrupt, L"MSI 媒体重复引用外置 CAB。");
+                }
             }
             media.push_back({disk, last, cabinet, {}});
         });
@@ -214,11 +216,11 @@ struct MsiPackage::Impl {
         for (const auto& item : media) catalog.notes.push_back(L"Media " + std::to_wstring(item.disk) + L"：" +
             (item.cabinet.empty() ? L"松散源文件" : item.cabinet));
         std::set<int> sequences;
-        std::set<std::wstring, NameLess> identifiers;
+        std::map<std::wstring, std::size_t> files_by_id;
         rows(database.value, L"SELECT `File`, `Component_`, `FileName`, `FileSize`, `Attributes`, `Sequence` FROM `File` ORDER BY `Sequence`", [&](MSIHANDLE r) {
             Entry entry;
             entry.id = text_field(r, 1); identifier(entry.id);
-            require(identifiers.insert(entry.id).second, Status::corrupt, L"MSI 文件标识重复。");
+            require(files_by_id.emplace(entry.id, catalog.files.size()).second, Status::corrupt, L"MSI 文件标识重复。");
             const auto component = components.find(text_field(r, 2));
             require(component != components.end(), Status::corrupt, L"MSI 文件引用了不存在的组件。");
             const auto names = text_field(r, 3);
@@ -235,7 +237,8 @@ struct MsiPackage::Impl {
             require((flags & 0x6000) != 0x6000, Status::corrupt, L"MSI 压缩标志互相冲突。");
             const bool compressed = (flags & 0x4000) != 0 || ((flags & 0x2000) == 0 && default_compressed);
             require(!compressed || sequences.insert(sequence).second, Status::corrupt, L"MSI 压缩文件序号重复。");
-            auto disk = std::find_if(media.begin(), media.end(), [&](const Media& item) { return sequence <= item.last; });
+            auto disk = std::lower_bound(media.begin(), media.end(), sequence,
+                [](const Media& item, int value) { return item.last < value; });
             require(disk != media.end(), Status::corrupt, L"MSI 文件没有对应媒体。");
             fs::path source;
             if (compressed) {
@@ -244,7 +247,9 @@ struct MsiPackage::Impl {
                 entry.source_expression = disk->cabinet + L":" + entry.id;
             } else {
                 const auto name = source_name(names); platform::validate_component(name);
-                source = directory.source_path / name; platform::validate_relative(source);
+                // Windows Installer expects loose files at the source root when the package defaults to compression.
+                source = default_compressed ? fs::path(name) : directory.source_path / name;
+                platform::validate_relative(source);
                 entry.source_expression = source.generic_wstring();
             }
             sources.push_back({std::move(source), compressed});
@@ -257,12 +262,14 @@ struct MsiPackage::Impl {
         if (MsiDatabaseIsTablePersistentW(database.value, L"MsiFileHash") == MSICONDITION_TRUE) {
             rows(database.value, L"SELECT `File_`, `Options`, `HashPart1`, `HashPart2`, `HashPart3`, `HashPart4` FROM `MsiFileHash`", [&](MSIHANDLE r) {
                 const auto key = text_field(r, 1);
-                auto file = std::find_if(catalog.files.begin(), catalog.files.end(), [&](const Entry& e) { return platform::equal_name(key, e.id); });
-                require(file != catalog.files.end() && !file->msi_hash, Status::corrupt, L"MSI 文件哈希引用无效。");
+                const auto found = files_by_id.find(key);
+                require(found != files_by_id.end(), Status::corrupt, L"MSI 文件哈希引用了不存在的文件。");
+                auto& file = catalog.files[found->second];
+                require(!file.msi_hash, Status::corrupt, L"MSI 文件哈希引用重复。");
                 require(integer_field(r, 2) == 0, Status::unsupported, L"不支持此 MSI 文件哈希选项。");
                 std::array<DWORD, 4> hash{};
                 for (UINT i = 0; i < 4; ++i) hash[i] = static_cast<DWORD>(integer_field(r, i + 3));
-                file->msi_hash = hash;
+                file.msi_hash = hash;
             });
         }
         plan_paths(catalog);
@@ -303,13 +310,14 @@ fs::path MsiPackage::extract(const fs::path& parent) {
         log::write(log::Level::info, L"msi.media", media.cabinet);
         struct Source { std::unique_ptr<io::TemporaryFile> embedded; std::unique_ptr<io::Input> external; io::Bytes bytes; };
         std::map<std::size_t, Source> sources;
-        const auto load = [&](std::size_t i) -> io::Bytes {
-            if (const auto found = sources.find(i); found != sources.end()) return found->second.bytes;
-            require(!processed_media.contains(i), Status::corrupt, L"MSI 不同卷链重复引用同一媒体。");
+        const auto load = [&](std::size_t i) -> codecs::CabinetSource {
             const auto& cabinet = impl_->media[i].cabinet;
             require(!cabinet.empty(), Status::corrupt, L"MSI CAB 卷链引用了松散文件媒体。");
+            const bool embedded = cabinet[0] == L'#';
+            if (const auto found = sources.find(i); found != sources.end()) return {found->second.bytes, embedded};
+            require(!processed_media.contains(i), Status::corrupt, L"MSI 不同卷链重复引用同一媒体。");
             Source source;
-            if (cabinet[0] == L'#') {
+            if (embedded) {
                 progress::Scope stage(progress::Phase::preparing, {}, cabinet);
                 source.embedded = impl_->cabinet_bytes(cabinet.substr(1)); source.bytes = source.embedded->bytes();
             }
@@ -318,39 +326,36 @@ fs::path MsiPackage::extract(const fs::path& parent) {
                 catch (const Failure& e) { throw Failure(e.status, L"读取 MSI 外置 CAB 失败：" + cabinet + L"；" + e.message, e.native_code); }
                 source.bytes = source.external->bytes();
             }
-            auto bytes = source.bytes; sources.emplace(i, std::move(source)); return bytes;
+            const auto bytes = source.bytes;
+            sources.emplace(i, std::move(source));
+            return {bytes, embedded};
         };
-        const auto bytes = load(media_index);
-        io::Reader header(bytes); header.skip(30); const bool spanning = (header.u16() & 3) != 0;
-        const auto first_name = media.cabinet[0] == L'#' ? media.cabinet.substr(1) : media.cabinet;
-        codecs::CabinetSet cabinets(bytes, spanning ? codecs::cabinet_name(first_name) : "payload.cab", [&](const std::string& raw) {
-            const auto name = codecs::cabinet_path(raw);
-            std::optional<std::size_t> found;
-            for (std::size_t i = 0; i < impl_->media.size(); ++i) {
-                const auto& value = impl_->media[i].cabinet; if (value.empty()) continue;
-                const auto physical = value[0] == L'#' ? value.substr(1) : value;
-                if (platform::equal_name(physical, name)) {
-                    require(!found, Status::corrupt, L"MSI CAB 分卷名称在内嵌/外置媒体间存在歧义。"); found = i;
-                }
-            }
-            require(found.has_value(), Status::corrupt, L"MSI Media 未声明 CAB 分卷：" + name); return load(*found);
+        const auto first = load(media_index);
+        io::Reader header(first.bytes); header.skip(30); const bool spanning = (header.u16() & 3) != 0;
+        const auto first_name = first.embedded ? media.cabinet.substr(1) : media.cabinet;
+        codecs::CabinetSet cabinets(first, spanning ? codecs::cabinet_name(first_name) : "payload.cab", [&](const std::wstring& name) {
+            const auto index = impl_->cabinet_names.find(name);
+            require(index.has_value(), Status::corrupt, L"MSI Media 未声明 CAB 分卷：" + name);
+            return load(*index);
         });
         const auto& members = cabinets.members();
-        std::vector<std::size_t> group_files;
+        std::map<std::wstring_view, Entry*> group_files;
         for (const auto& [i, unused] : sources) {
             (void)unused; processed_media.insert(i);
-            group_files.insert(group_files.end(), impl_->media[i].files.begin(), impl_->media[i].files.end());
+            for (const auto index : impl_->media[i].files) {
+                auto& file = impl_->catalog.files[index];
+                group_files.emplace(file.id, &file);
+            }
         }
         require(members.size() == group_files.size(), Status::corrupt, L"CAB 文件数与对应 MSI 媒体不符。");
         std::vector<Entry*> targets;
-        std::set<std::size_t> seen;
+        targets.reserve(members.size());
         for (const auto& member : members) {
             identifier(member.decoded_name);
-            const auto found = std::find_if(group_files.begin(), group_files.end(), [&](std::size_t i) {
-                return platform::equal_name(impl_->catalog.files[i].id, member.decoded_name);
-            });
-            require(found != group_files.end() && seen.insert(*found).second, Status::corrupt, L"CAB 成员不属于此媒体或重复。");
-            targets.push_back(&impl_->catalog.files[*found]);
+            const auto found = group_files.find(member.decoded_name);
+            require(found != group_files.end(), Status::corrupt, L"CAB 成员不属于此媒体或重复。");
+            targets.push_back(found->second);
+            group_files.erase(found);
         }
         if (cabinets.volume_count() > 1) impl_->catalog.notes.push_back(L"MSI CAB 卷链已校验并续接：" + first_name + L"，共 " + std::to_wstring(cabinets.volume_count()) + L" 卷。");
         cabinets.extract(targets, output);
